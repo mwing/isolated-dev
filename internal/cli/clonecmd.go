@@ -217,6 +217,11 @@ func newCloneRemoveCmd(env *Env) *cobra.Command {
 			}
 
 			dirty, unmerged, _, _ := clone.State(cmd.Context(), env.Runner, path)
+			if _, _, cerr := clone.Changes(cmd.Context(), env.Runner, path); cerr != nil && !force {
+				return fmt.Errorf("%s could not be read, so whether it holds work is unknown.\n"+
+					"  Look first:      git -C %s status\n"+
+					"  Or discard it:  dev clone rm --force", path, path)
+			}
 			if (dirty > 0 || unmerged > 0) && !force {
 				return fmt.Errorf("%s still holds work: %d commit(s) that exist only "+
 					"there, %d uncommitted change(s).\n"+

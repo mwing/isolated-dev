@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 
@@ -117,7 +118,7 @@ func newCloneApplyCmd(env *Env) *cobra.Command {
 			return applyClone(cmd.Context(), env, branch)
 		},
 	}
-	cmd.Flags().StringVar(&branch, "branch", "clone-work",
+	cmd.Flags().StringVar(&branch, "branch", defaultApplyBranch,
 		"local branch to fetch the clone's commits onto")
 	return cmd
 }
@@ -132,14 +133,22 @@ func applyClone(ctx context.Context, env *Env, branch string) error {
 	// Uncommitted work in the clone cannot be fetched — git moves commits.
 	// Saying so beats a silent partial result: the user asked for what is
 	// in there, and this is the part that is not coming.
-	if dirty, _, _, _ := clone.State(ctx, env.Runner, path); dirty > 0 {
+	own, carried, cerr := clone.Changes(ctx, env.Runner, path)
+	if cerr != nil {
+		fmt.Fprintf(env.Stderr, "Note: the clone's working tree could not be read, so anything "+
+			"uncommitted there is unknown:\n        git -C %s status\n\n", path)
+	} else if len(own) > 0 {
 		// Stated as the contract, not as a shortfall. `apply` moves
 		// commits; committing is the act that says "this is work", and
 		// reaching into a working tree would mean deciding about untracked
 		// files, ignored files and partial staging — judgements about code
 		// this command has not read.
 		fmt.Fprintf(env.Stderr, "Note: %d uncommitted change(s) stay in the clone — apply moves "+
-			"commits.\n", dirty)
+			"commits.\n", len(own))
+		if carried > 0 {
+			fmt.Fprintf(env.Stderr, "      (%d more are unchanged copies of your own untracked files.)\n",
+				carried)
+		}
 		fmt.Fprintf(env.Stderr, "      Commit them there and apply again if you want them:\n")
 		fmt.Fprintf(env.Stderr, "        git -C %s status\n\n", path)
 	}
@@ -215,10 +224,33 @@ func applyClone(ctx context.Context, env *Env, branch string) error {
 		return nil
 	}
 
+	identical, differ := untrackedCollisions(ctx, env, project, branch)
+	if len(identical)+len(differ) > 0 {
+		reportCollisions(env, branch, identical, differ)
+	}
+	_, ancestorErr := projectGit(ctx, env, project, "merge-base", "--is-ancestor", "HEAD", branch)
+	fastForward := ancestorErr == nil
+	if fastForward && len(identical)+len(differ) > 0 {
+		again := "dev clone apply"
+		if branch != defaultApplyBranch {
+			again += " --branch " + shellQuote(branch)
+		}
+		fmt.Fprintf(env.Stdout, "Your branch is unchanged. It can fast-forward onto the clone's %s "+
+			"commit(s) on %s once those files are out of the way:\n  %s\n",
+			strings.TrimSpace(ahead), branch, again)
+		return nil
+	}
+
 	// A fast-forward is the only move made without asking. It cannot lose
 	// anything and cannot produce a conflict; everything else is a
 	// judgement about code this command has not read.
-	if _, err := projectGit(ctx, env, project, "merge", "--ff-only", branch); err != nil {
+	if fastForward {
+		if out, err := projectGit(ctx, env, project, "merge", "--ff-only", branch); err != nil {
+			fmt.Fprintf(env.Stdout, "Your branch is unchanged. A fast-forward onto %s was possible "+
+				"but git refused it:\n%s\n", branch, clone.SanitizeLines(strings.TrimSpace(out+" "+err.Error())))
+			return nil
+		}
+	} else {
 		// Lead with the branch the user is standing on. The command is
 		// called `apply`, so "fetched onto clone-work" reads as a detail
 		// while they look at an unchanged working tree and conclude it did
@@ -232,6 +264,14 @@ func applyClone(ctx context.Context, env *Env, branch string) error {
 		fmt.Fprintf(env.Stdout, "  git cherry-pick %s          # take it, if it is one commit\n", branch)
 		fmt.Fprintf(env.Stdout, "  git merge %s                # keep both histories\n", branch)
 		fmt.Fprintf(env.Stdout, "  git rebase %s               # replay yours on top\n", branch)
+		if short, date, behind, ok := clonedBase(ctx, env, project, branch); ok && behind > 0 {
+			fmt.Fprintf(env.Stdout, "\nThe clone's work starts from %s (%s); your branch has %d commit(s) "+
+				"since that it never saw.\n", short, date, behind)
+			if behind >= staleBehind {
+				fmt.Fprintf(env.Stdout, "That is old enough for the code it changed to have moved: "+
+					"review its commits\nagainst the current code, not only the conflicts.\n")
+			}
+		}
 		return nil
 	}
 	fmt.Fprintf(env.Stdout, "Fast-forwarded onto %s commit(s) from the clone.\n",
@@ -248,6 +288,41 @@ func applyClone(ctx context.Context, env *Env, branch string) error {
 	fmt.Fprintf(env.Stdout, "The clone still has them; `dev clone prune` removes it "+
 		"once the project has everything.\n")
 	return nil
+}
+
+const defaultApplyBranch = "clone-work"
+
+// A handful of commits is ordinary; a hundred is a different codebase in the
+// parts that moved.
+var staleBehind = 100
+
+func reportCollisions(env *Env, branch string, identical, differ []string) {
+	fmt.Fprintf(env.Stdout, "These untracked files in your tree are also added by the clone's "+
+		"commits,\nand git will not merge or fast-forward over them:\n")
+	for _, p := range identical {
+		fmt.Fprintf(env.Stdout, "  identical  %s\n", clone.SanitizeLines(p))
+	}
+	for _, p := range differ {
+		fmt.Fprintf(env.Stdout, "  differs    %s\n", clone.SanitizeLines(p))
+	}
+	if len(identical) > 0 {
+		// In dev's own home and unique per run: a shared fixed directory in
+		// the system temp is one another account can plant a link at, and
+		// one the next run overwrites.
+		aside := filepath.Join(env.Paths.Home, "clone-aside", time.Now().Format("20060102-150405"))
+		quoted := make([]string, 0, len(identical))
+		for _, p := range identical {
+			quoted = append(quoted, shellQuote(p))
+		}
+		fmt.Fprintf(env.Stdout, "The identical ones lose nothing when moved aside; the clone's "+
+			"commits bring them back:\n  mkdir -p %s && mv -- %s %s/\n",
+			shellQuote(aside), clone.SanitizeLines(strings.Join(quoted, " ")), shellQuote(aside))
+	}
+	if len(differ) > 0 {
+		fmt.Fprintf(env.Stdout, "Compare one that differs before moving it:\n  git cat-file blob %s | diff -- %s -\n",
+			clone.SanitizeLines(shellQuote(branch+":"+differ[0])), clone.SanitizeLines(shellQuote(differ[0])))
+	}
+	fmt.Fprintln(env.Stdout)
 }
 
 // splitCaptures divides this branch's captures into the ones the fetched

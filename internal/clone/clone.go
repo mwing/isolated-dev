@@ -458,10 +458,8 @@ func driftNotes(ctx context.Context, run runner.Runner, src, dest string) ([]str
 		}
 	}
 
-	if status, err := cloneGitOutput(ctx, run, dest, "status", "--porcelain"); err == nil {
-		if n := len(nonEmptyLines(status)); n > 0 {
-			notes = append(notes, fmt.Sprintf("%d uncommitted change(s) already in the clone", n))
-		}
+	if own, _, err := Changes(ctx, run, dest); err == nil && len(own) > 0 {
+		notes = append(notes, fmt.Sprintf("%d uncommitted change(s) already in the clone", len(own)))
 	}
 	// A reused clone is one an agent has already had write access to, which
 	// is the only case where these can be there at all.
@@ -591,6 +589,10 @@ var hardenedGitArgs = []string{
 	"-c", "core.editor=true",
 	"-c", "core.sshCommand=true",
 	"-c", "uploadpack.packObjectsHook=",
+	// The untracked cache lives in the index, which the agent can write: a
+	// crafted one hides untracked files from status, and with them work
+	// a deletion would lose.
+	"-c", "core.untrackedCache=false",
 }
 
 // hardenedGitEnv is the environment those commands run with.
@@ -760,8 +762,10 @@ func Remove(path string) error {
 // --force, which is how the guard stops working.
 func State(ctx context.Context, run runner.Runner, path string) (dirty, unmerged int,
 	branch string, shallow bool) {
-	if status, err := cloneGitOutput(ctx, run, path, "status", "--porcelain"); err == nil {
-		dirty = len(nonEmptyLines(status))
+	own, _, err := Changes(ctx, run, path)
+	dirty = len(own)
+	if err != nil {
+		dirty = 1
 	}
 	branch, _ = cloneGitOutput(ctx, run, path, "rev-parse", "--abbrev-ref", "HEAD")
 	if out, err := cloneGitOutput(ctx, run, path, "rev-parse", "--is-shallow-repository"); err == nil {
