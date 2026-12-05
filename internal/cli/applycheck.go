@@ -58,7 +58,7 @@ func sameAsBlob(ctx context.Context, env *Env, project, branch, path string) boo
 	if err != nil {
 		return false
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	size, err := projectGit(ctx, env, project, "cat-file", "-s", branch+":"+path)
 	if err != nil || strings.TrimSpace(size) != strconv.FormatInt(info.Size(), 10) {
 		return false

@@ -142,13 +142,13 @@ func TestApplyWarnsWhenTheClonesBaseIsOld(t *testing.T) {
 func TestCloneRmIsNotBlockedByCarriedInCopies(t *testing.T) {
 	h, project := applyHarness(t)
 	writeFile(t, filepath.Join(project, "notes.md"), "mine\n")
-	clonePath := cloneAt(t, h, project)
+	cloneAt(t, h, project)
 
 	if err := h.run(t, "clone", "rm"); err != nil {
 		t.Fatalf("a clone holding only copies of the user's files needed --force: %v", err)
 	}
 
-	clonePath = cloneAt(t, h, project)
+	clonePath := cloneAt(t, h, project)
 	writeFile(t, filepath.Join(clonePath, "notes.md"), "changed by the agent\n")
 	if err := h.run(t, "clone", "rm"); err == nil {
 		t.Error("a clone holding a changed file was removed without --force")

@@ -60,7 +60,7 @@ func sameFile(clonePath, projectPath string) bool {
 	if err != nil {
 		return false
 	}
-	defer a.Close()
+	defer func() { _ = a.Close() }()
 	if ai.Size() != pi.Size() {
 		return false
 	}
@@ -68,7 +68,7 @@ func sameFile(clonePath, projectPath string) bool {
 	if err != nil {
 		return false
 	}
-	defer b.Close()
+	defer func() { _ = b.Close() }()
 	if bi.Size() != ai.Size() {
 		return false
 	}
@@ -85,7 +85,7 @@ func OpenRegular(path string) (*os.File, os.FileInfo, error) {
 	}
 	info, err := f.Stat()
 	if err != nil || !info.Mode().IsRegular() {
-		f.Close()
+		_ = f.Close()
 		return nil, nil, os.ErrInvalid
 	}
 	return f, info, nil
