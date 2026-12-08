@@ -53,6 +53,9 @@ type Project struct {
 	Name string
 	// Detected is what the language plugins found.
 	Detected detect.Result
+	// Nested languages choose nothing about the image; only their
+	// registries are allowed.
+	Nested []detect.Sub
 	// Dockerfile is the path used to build, empty when the project has
 	// none and a plugin template will be rendered instead.
 	Dockerfile string
@@ -115,6 +118,7 @@ func Resolve(dir string, cfg config.Config, set *langs.Set) (*Project, error) {
 		Detected: detect.Detect(dir, set),
 		Network:  mode,
 	}
+	p.Nested = detect.Nested(dir, set, p.Detected)
 
 	prefix := cfg.ContainerPrefix
 	if prefix == "" {
@@ -540,10 +544,24 @@ func WithPackageUpgrade(dockerfile string) string {
 // Registries returns the egress destinations a build or run of this
 // project legitimately needs, from the language plugin's own data.
 func (p *Project) Registries() []string {
-	if !p.Detected.Found() {
-		return nil
+	var out []string
+	seen := map[string]bool{}
+	add := func(r detect.Result) {
+		if !r.Found() {
+			return
+		}
+		for _, h := range r.Language.Registries {
+			if !seen[h] {
+				seen[h] = true
+				out = append(out, h)
+			}
+		}
 	}
-	return append([]string(nil), p.Detected.Language.Registries...)
+	add(p.Detected)
+	for _, n := range p.Nested {
+		add(n.Result)
+	}
+	return out
 }
 
 // imageUIDSuffix distinguishes images built for different host uids.

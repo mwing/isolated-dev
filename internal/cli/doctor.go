@@ -10,6 +10,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	assets "github.com/mwing/isolated-dev"
 	"github.com/mwing/isolated-dev/internal/backend"
 	"github.com/mwing/isolated-dev/internal/config"
 	"github.com/mwing/isolated-dev/internal/container"
@@ -123,6 +124,10 @@ func runDoctor(cmd *cobra.Command, env *Env) error {
 		fmt.Fprintf(out, "  %s  %s\n", dimStyle.Render("?"),
 			dimStyle.Render("not checked: backend unavailable"))
 	}
+
+	fmt.Fprintln(out)
+	section(out, "Language plugins")
+	reportLanguagePlugins(out, env)
 
 	fmt.Fprintln(out)
 	section(out, "This project")
@@ -273,6 +278,29 @@ func reportProxyImage(ctx context.Context, out interface{ Write([]byte) (int, er
 			"this binary carries\n")
 	}
 	return exists
+}
+
+func reportLanguagePlugins(out interface{ Write([]byte) (int, error) }, env *Env) {
+	var differ, missing []string
+	for _, d := range assets.LanguageDrift(env.Paths.Languages) {
+		if d.Missing {
+			missing = append(missing, d.Name)
+		} else {
+			differ = append(differ, d.Name)
+		}
+	}
+	if len(differ) == 0 && len(missing) == 0 {
+		fmt.Fprintf(out, "  %s  match this binary's copies\n", okStyle.Render("✓"))
+		return
+	}
+	if len(differ) > 0 {
+		fmt.Fprintf(out, "  %s  %s differ from this binary's copies: `dev languages` to see how\n",
+			warnStyle.Render("⚠"), strings.Join(differ, ", "))
+	}
+	if len(missing) > 0 {
+		fmt.Fprintf(out, "  %s  %s not installed: `dev languages install`\n",
+			warnStyle.Render("⚠"), strings.Join(missing, ", "))
+	}
 }
 
 func mark(ok bool) string {

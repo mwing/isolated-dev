@@ -83,6 +83,14 @@ func runUpdate(ctx context.Context, env *Env, withScan, keepPins bool) error {
 
 	fmt.Fprintln(env.Stdout, "\nPackages")
 	fmt.Fprintln(env.Stdout, "  upgrading what the base image shipped with")
+	if p.FromTemplate && p.Detected.Found() {
+		if d, ok := pluginDrift(env, p.Detected.Language.Name); ok && len(d.Differ) > 0 {
+			fmt.Fprintf(env.Stdout, "\n  %s  this rebuild uses your installed %s plugin, which differs from\n"+
+				"     this binary's copy (%s). For this binary's template, first:\n"+
+				"       dev languages install --force\n",
+				warnStyle.Render("⚠"), d.Name, strings.Join(d.Differ, ", "))
+		}
+	}
 	fmt.Fprintln(env.Stdout, "\nRebuilding without cache")
 	if err := buildImageNoCache(ctx, env, cfg, p); err != nil {
 		return err

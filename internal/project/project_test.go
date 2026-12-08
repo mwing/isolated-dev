@@ -549,3 +549,34 @@ func TestSameBasenameProjectsGetDistinctIdentity(t *testing.T) {
 		t.Error("PathID is not stable for one directory")
 	}
 }
+
+func TestANestedCrateBringsItsRegistries(t *testing.T) {
+	set, err := langs.Load("../../languages")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := projectDir(t, map[string]string{"package.json": "{}"})
+	crate := filepath.Join(dir, "dictation-app", "src-tauri")
+	if err := os.MkdirAll(crate, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(crate, "Cargo.toml"), []byte("[package]\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	p, err := Resolve(dir, config.Defaults(), set)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Detected.Language.Name != "node" {
+		t.Fatalf("root language = %s, want node to choose the image", p.Detected.Language.Name)
+	}
+	got := strings.Join(p.Registries(), " ")
+	for _, want := range []string{"registry.npmjs.org", "index.crates.io", "static.crates.io"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("registries %q lack %s", got, want)
+		}
+	}
+	if strings.Count(got, "deb.debian.org") != 1 {
+		t.Errorf("a host both languages need should appear once: %q", got)
+	}
+}

@@ -3,8 +3,8 @@ package cli
 import (
 	"fmt"
 	"os"
-	"path/filepath"
 	"sort"
+	"strings"
 
 	"github.com/spf13/cobra"
 
@@ -12,19 +12,16 @@ import (
 	"github.com/mwing/isolated-dev/internal/langs"
 )
 
-// languagesStampFile records which embedded plugin set was installed, so a
-// binary can tell "these are mine" from "these are older than me".
-const languagesStampFile = ".installed-by-dev"
-
 func newLanguagesCmd(env *Env) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "languages",
-		Short: "The language plugins this tool detects and scaffolds with",
+		Short: "Language plugins: list them, and install or refresh them",
 		Long: "Plugins live in ~/.dev-envs/languages and decide what a project is\n" +
 			"detected as, what its image is built from, and what `dev new`\n" +
 			"scaffolds.\n\n" +
-			"This binary carries a copy. Yours win: a plugin you have edited is\n" +
-			"never overwritten unless you ask for it.",
+			"This binary carries a copy, and the list marks every plugin that\n" +
+			"differs from it. Yours win: an installed plugin is never\n" +
+			"overwritten unless you ask with `dev languages install --force`.",
 		Args: cobra.NoArgs,
 		RunE: func(_ *cobra.Command, _ []string) error {
 			return listLanguages(env)
@@ -47,30 +44,66 @@ func listLanguages(env *Env) error {
 		fmt.Fprintln(env.Stdout, "Install the set this binary carries:  dev languages install")
 		return nil
 	}
+	drift := map[string]assets.PluginDrift{}
+	var missing, differ []string
+	for _, d := range assets.LanguageDrift(env.Paths.Languages) {
+		drift[d.Name] = d
+		if d.Missing {
+			missing = append(missing, d.Name)
+		} else {
+			differ = append(differ, d.Name)
+		}
+	}
+	width := 0
+	for _, n := range append(append([]string(nil), names...), missing...) {
+		width = max(width, len(n))
+	}
 	for _, n := range names {
-		fmt.Fprintf(env.Stdout, "  %s\n", n)
+		d, ok := drift[n]
+		if !ok {
+			fmt.Fprintf(env.Stdout, "  %s\n", n)
+			continue
+		}
+		fmt.Fprintf(env.Stdout, "  %-*s  %s\n", width, n, warnStyle.Render(driftLine(d)))
+	}
+	for _, n := range missing {
+		fmt.Fprintf(env.Stdout, "  %-*s  %s\n", width, n, dimStyle.Render("not installed"))
 	}
 	fmt.Fprintf(env.Stdout, "\n%s\n", env.Paths.Languages)
 	for _, note := range set.Notes {
 		fmt.Fprintf(env.Stderr, "⚠  %s\n", note)
 	}
-	if stale, err := languagesStale(env); err == nil && stale {
-		fmt.Fprintln(env.Stdout, "\nThis binary carries a newer set. `dev languages install` "+
-			"adds what is missing;\n--force also replaces plugins you have not edited.")
+	if len(differ) > 0 {
+		fmt.Fprintf(env.Stdout, "\n%d plugin(s) differ from the copies this binary carries: an older\n"+
+			"release's files, or your own edits. To take this binary's:\n"+
+			"  dev languages install --force\n"+
+			"It replaces every plugin file, so copy out any you have edited first.\n",
+			len(differ))
+	}
+	if len(missing) > 0 {
+		fmt.Fprintln(env.Stdout, "\nAdd the ones not installed, touching nothing else:  dev languages install")
 	}
 	return nil
 }
 
-// languagesStale reports whether the installed set came from a different
-// build than this one.
-func languagesStale(env *Env) (bool, error) {
-	b, err := os.ReadFile(filepath.Join(env.Paths.Languages, languagesStampFile))
-	if err != nil {
-		// No stamp: installed by v1, or by hand. Not stale by itself —
-		// saying so would nag every user who has ever edited a plugin.
-		return false, err
+func driftLine(d assets.PluginDrift) string {
+	var parts []string
+	if len(d.Differ) > 0 {
+		parts = append(parts, "differs: "+strings.Join(d.Differ, ", "))
 	}
-	return string(b) != assets.LanguagesHash(), nil
+	if len(d.Shadow) > 0 {
+		parts = append(parts, "stale "+strings.Join(d.Shadow, ", ")+" hide this binary's .tmpl")
+	}
+	return strings.Join(parts, "; ")
+}
+
+func pluginDrift(env *Env, name string) (assets.PluginDrift, bool) {
+	for _, d := range assets.LanguageDrift(env.Paths.Languages) {
+		if d.Name == name && !d.Missing {
+			return d, true
+		}
+	}
+	return assets.PluginDrift{}, false
 }
 
 func newLanguagesInstallCmd(env *Env) *cobra.Command {
@@ -80,10 +113,11 @@ func newLanguagesInstallCmd(env *Env) *cobra.Command {
 		Short: "Write the plugin set this binary carries into ~/.dev-envs",
 		Long: "Adds plugins that are missing. Existing files are left alone: you\n" +
 			"may have edited one, and reverting that silently would be this tool\n" +
-			"overwriting work it did not create. --force replaces them.",
+			"overwriting work it did not create. --force replaces them, and\n" +
+			"removes a stale file that would hide a carried .tmpl.",
 		Args: cobra.NoArgs,
 		RunE: func(_ *cobra.Command, _ []string) error {
-			written, err := installLanguages(env, force)
+			written, err := assets.WriteLanguages(env.Paths.Languages, force)
 			if err != nil {
 				return err
 			}
@@ -95,29 +129,12 @@ func newLanguagesInstallCmd(env *Env) *cobra.Command {
 			for _, w := range written {
 				fmt.Fprintf(env.Stdout, "  %s\n", w)
 			}
-			fmt.Fprintf(env.Stdout, "\n%d file(s) into %s\n", len(written), env.Paths.Languages)
+			fmt.Fprintf(env.Stdout, "\n%d change(s) in %s\n", len(written), env.Paths.Languages)
 			return nil
 		},
 	}
 	cmd.Flags().BoolVar(&force, "force", false, "replace files that already exist")
 	return cmd
-}
-
-func installLanguages(env *Env, force bool) ([]string, error) {
-	written, err := assets.WriteLanguages(env.Paths.Languages, force)
-	if err != nil {
-		return nil, err
-	}
-	// Stamped only when the write was unconditional. After a partial
-	// install the directory is a mixture, and claiming it matches this
-	// build would make `languages` report the opposite of the truth.
-	if force || len(written) > 0 {
-		stamp := filepath.Join(env.Paths.Languages, languagesStampFile)
-		if force {
-			_ = os.WriteFile(stamp, []byte(assets.LanguagesHash()), 0o644)
-		}
-	}
-	return written, nil
 }
 
 // loadLanguages is the loader every command that needs plugins uses.
@@ -149,8 +166,6 @@ func ensureLanguages(env *Env) {
 	if err != nil || len(written) == 0 {
 		return
 	}
-	_ = os.WriteFile(filepath.Join(env.Paths.Languages, languagesStampFile),
-		[]byte(assets.LanguagesHash()), 0o644)
 	fmt.Fprintf(env.Stderr, "Installed %d language plugin file(s) into %s\n",
 		len(written), env.Paths.Languages)
 }

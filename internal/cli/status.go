@@ -108,6 +108,9 @@ func reportAllowed(env *Env, p *project.Project, store *trust.Store) {
 	if len(registries) > 0 {
 		fmt.Fprintf(env.Stdout, "  registries: %s\n", strings.Join(registries, " "))
 	}
+	for _, n := range p.Nested {
+		fmt.Fprintf(env.Stdout, "    incl. %s, found in %s\n", n.Result.Language.Name, n.Dir)
+	}
 	if len(granted) > 0 {
 		fmt.Fprintf(env.Stdout, "  granted:    %s\n", strings.Join(granted, " "))
 	}

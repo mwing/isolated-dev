@@ -306,3 +306,55 @@ func TestRealPluginsFromTheRepoLoad(t *testing.T) {
 		}
 	}
 }
+
+const rustPlugin = `name: rust
+versions: ["1.91"]
+detection:
+  files: [Cargo.toml]
+`
+
+func TestNestedFindsACrateBelowAFrontend(t *testing.T) {
+	set := plugins(t, map[string]string{"node": nodePlugin, "rust": rustPlugin})
+	dir := project(t, map[string]string{
+		"package.json":              "{}",
+		"app/package.json":          "{}",
+		"app/src-tauri/Cargo.toml":  "[package]\n",
+		"node_modules/x/Cargo.toml": "[package]\n",
+		"a/b/c/Cargo.toml":          "[package]\n",
+		".hidden/Cargo.toml":        "[package]\n",
+	})
+	root := Detect(dir, set)
+	got := Nested(dir, set, root)
+	if len(got) != 1 || got[0].Result.Language.Name != "rust" ||
+		got[0].Dir != filepath.Join("app", "src-tauri") {
+		t.Fatalf("nested = %+v", got)
+	}
+}
+
+func TestNestedSkipsWhatTheRootAlreadyIs(t *testing.T) {
+	set := plugins(t, map[string]string{"node": nodePlugin})
+	dir := project(t, map[string]string{"package.json": "{}", "web/package.json": "{}"})
+	if got := Nested(dir, set, Detect(dir, set)); len(got) != 0 {
+		t.Fatalf("nested = %+v", got)
+	}
+}
+
+func TestNestedIgnoresDeeperThanTwo(t *testing.T) {
+	set := plugins(t, map[string]string{"rust": rustPlugin})
+	dir := project(t, map[string]string{"a/b/c/Cargo.toml": "[package]\n"})
+	if got := Nested(dir, set, Detect(dir, set)); len(got) != 0 {
+		t.Fatalf("nested = %+v", got)
+	}
+}
+
+func TestNestedDoesNotFollowLinks(t *testing.T) {
+	set := plugins(t, map[string]string{"rust": rustPlugin})
+	outside := project(t, map[string]string{"Cargo.toml": "[package]\n"})
+	dir := project(t, map[string]string{"README": ""})
+	if err := os.Symlink(outside, filepath.Join(dir, "linked")); err != nil {
+		t.Fatal(err)
+	}
+	if got := Nested(dir, set, Detect(dir, set)); len(got) != 0 {
+		t.Fatalf("nested = %+v", got)
+	}
+}

@@ -108,6 +108,62 @@ func Detect(dir string, set *langs.Set) Result {
 	return res
 }
 
+type Sub struct {
+	Dir    string
+	Result Result
+}
+
+// nestedDepth reaches app/src-tauri in a Tauri app.
+const nestedDepth = 2
+
+// nestedBudget bounds the walk in a large monorepo.
+const nestedBudget = 400
+
+var skipNested = map[string]bool{
+	"node_modules": true, "target": true, "vendor": true, "dist": true,
+	"build": true, "venv": true, "__pycache__": true,
+}
+
+// Nested returns one result per language other than root's, nearest
+// directory first. Links are not followed.
+func Nested(dir string, set *langs.Set, root Result) []Sub {
+	seen := map[string]bool{}
+	if root.Found() {
+		seen[root.Language.Name] = true
+	}
+	var out []Sub
+	budget := nestedBudget
+	level := []string{""}
+	for depth := 1; depth <= nestedDepth; depth++ {
+		var next []string
+		for _, rel := range level {
+			entries, err := os.ReadDir(filepath.Join(dir, rel))
+			if err != nil {
+				continue
+			}
+			for _, e := range entries {
+				name := e.Name()
+				if !e.IsDir() || strings.HasPrefix(name, ".") || skipNested[name] {
+					continue
+				}
+				if budget == 0 {
+					return out
+				}
+				budget--
+				sub := filepath.Join(rel, name)
+				next = append(next, sub)
+				r := Detect(filepath.Join(dir, sub), set)
+				if r.Found() && !seen[r.Language.Name] {
+					seen[r.Language.Name] = true
+					out = append(out, Sub{Dir: sub, Result: r})
+				}
+			}
+		}
+		level = next
+	}
+	return out
+}
+
 // matchMarker reports whether a marker pattern matches something in dir.
 func matchMarker(dir, pattern string) (bool, error) {
 	if strings.ContainsAny(pattern, "*?[") {
