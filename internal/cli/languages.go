@@ -37,22 +37,27 @@ func listLanguages(env *Env) error {
 		return err
 	}
 	names := set.Names()
-	sort.Strings(names)
-
-	if len(names) == 0 {
-		fmt.Fprintf(env.Stdout, "No plugins installed in %s\n", env.Paths.Languages)
-		fmt.Fprintln(env.Stdout, "Install the set this binary carries:  dev languages install")
-		return nil
-	}
 	drift := map[string]assets.PluginDrift{}
 	var missing, differ []string
 	for _, d := range assets.LanguageDrift(env.Paths.Languages) {
 		drift[d.Name] = d
 		if d.Missing {
 			missing = append(missing, d.Name)
-		} else {
-			differ = append(differ, d.Name)
+			continue
 		}
+		differ = append(differ, d.Name)
+		// A plugin that fails to load is absent from the set but still
+		// installed, and still what --force would replace.
+		if _, ok := set.Get(d.Name); !ok {
+			names = append(names, d.Name)
+		}
+	}
+	sort.Strings(names)
+
+	if len(names) == 0 {
+		fmt.Fprintf(env.Stdout, "No plugins installed in %s\n", env.Paths.Languages)
+		fmt.Fprintln(env.Stdout, "Install the set this binary carries:  dev languages install")
+		return nil
 	}
 	width := 0
 	for _, n := range append(append([]string(nil), names...), missing...) {

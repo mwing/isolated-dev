@@ -8,6 +8,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/mwing/isolated-dev/internal/config"
 	"github.com/mwing/isolated-dev/internal/container"
 	"github.com/mwing/isolated-dev/internal/project"
 	"github.com/mwing/isolated-dev/internal/trust"
@@ -83,14 +84,7 @@ func runUpdate(ctx context.Context, env *Env, withScan, keepPins bool) error {
 
 	fmt.Fprintln(env.Stdout, "\nPackages")
 	fmt.Fprintln(env.Stdout, "  upgrading what the base image shipped with")
-	if p.FromTemplate && p.Detected.Found() {
-		if d, ok := pluginDrift(env, p.Detected.Language.Name); ok && len(d.Differ) > 0 {
-			fmt.Fprintf(env.Stdout, "\n  %s  this rebuild uses your installed %s plugin, which differs from\n"+
-				"     this binary's copy (%s). For this binary's template, first:\n"+
-				"       dev languages install --force\n",
-				warnStyle.Render("⚠"), d.Name, strings.Join(d.Differ, ", "))
-		}
-	}
+	warnTemplateDrift(env, cfg, p)
 	fmt.Fprintln(env.Stdout, "\nRebuilding without cache")
 	if err := buildImageNoCache(ctx, env, cfg, p); err != nil {
 		return err
@@ -132,4 +126,19 @@ func setUpgradePackages(path string, on bool) error {
 		"# neither a new base digest nor a cacheless rebuild touches it.\n" +
 		fmt.Sprintf("upgrade_packages: %t\n", on)
 	return replaceBlock(path, "upgrade_packages:", block)
+}
+
+func warnTemplateDrift(env *Env, cfg config.Config, p *project.Project) {
+	choice, _ := buildSourceChoice("", cfg)
+	if !p.FromTemplate && choice != configuredTemplate || !p.Detected.Found() {
+		return
+	}
+	d, ok := pluginDrift(env, p.Detected.Language.Name)
+	if !ok || len(d.Differ) == 0 {
+		return
+	}
+	fmt.Fprintf(env.Stdout, "\n  %s  this rebuild uses your installed %s plugin, which differs from\n"+
+		"     this binary's copy (%s). For this binary's template, first:\n"+
+		"       dev languages install --force\n",
+		warnStyle.Render("⚠"), d.Name, strings.Join(d.Differ, ", "))
 }

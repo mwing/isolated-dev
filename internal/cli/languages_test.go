@@ -5,6 +5,10 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/mwing/isolated-dev/internal/config"
+	"github.com/mwing/isolated-dev/internal/langs"
+	"github.com/mwing/isolated-dev/internal/project"
 )
 
 func installedHarness(t *testing.T) *harness {
@@ -84,5 +88,55 @@ func TestDoctorReportsPluginDrift(t *testing.T) {
 	_ = h.run(t, "doctor")
 	if !strings.Contains(h.stdout.String(), "rust differ from this binary's copies") {
 		t.Fatalf("doctor output:\n%s", h.stdout)
+	}
+}
+
+func TestLanguagesListsAPluginThatFailsToLoad(t *testing.T) {
+	h := installedHarness(t)
+	if err := os.WriteFile(filepath.Join(h.paths.Languages, "rust", "language.yaml"),
+		[]byte("name: [broken\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.run(t, "languages"); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(h.stdout.String(), "differs: language.yaml") {
+		t.Fatalf("output:\n%s", h.stdout)
+	}
+}
+
+func TestUpdateWarnsWhenAConfiguredTemplateIsOutdated(t *testing.T) {
+	h := installedHarness(t)
+	if err := os.WriteFile(filepath.Join(h.paths.Languages, "rust", "Dockerfile.template"),
+		[]byte("FROM rust:1.75\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	set, err := langs.Load(h.paths.Languages)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := h.paths.ProjectDir
+	for name, body := range map[string]string{"Cargo.toml": "[package]\n", "Dockerfile": "FROM scratch\n"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	p, err := project.Resolve(dir, config.Defaults(), set)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.FromTemplate {
+		t.Fatal("setup: a project with its own Dockerfile should not start from the template")
+	}
+
+	warnTemplateDrift(h.env, config.Defaults(), p)
+	if h.stdout.Len() != 0 {
+		t.Fatalf("warned for a project building its own Dockerfile:\n%s", h.stdout)
+	}
+	cfg := config.Defaults()
+	cfg.BuildSource = "template"
+	warnTemplateDrift(h.env, cfg, p)
+	if !strings.Contains(h.stdout.String(), "installed rust plugin, which differs") {
+		t.Fatalf("output:\n%s", h.stdout)
 	}
 }

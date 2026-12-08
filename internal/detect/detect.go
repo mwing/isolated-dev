@@ -65,25 +65,7 @@ func (r Result) Explain() string {
 // language its directory listing happened to reach first, which made the
 // answer depend on filesystem order.
 func Detect(dir string, set *langs.Set) Result {
-	type candidate struct {
-		lang    *langs.Language
-		markers []string
-	}
-	var found []candidate
-
-	for _, l := range set.All() {
-		var markers []string
-		for _, pattern := range l.Detection.Files {
-			matches, err := matchMarker(dir, pattern)
-			if err != nil || !matches {
-				continue
-			}
-			markers = append(markers, pattern)
-		}
-		if len(markers) > 0 {
-			found = append(found, candidate{lang: l, markers: markers})
-		}
-	}
+	found := candidates(dir, set)
 	if len(found) == 0 {
 		return Result{}
 	}
@@ -108,6 +90,29 @@ func Detect(dir string, set *langs.Set) Result {
 	return res
 }
 
+type candidate struct {
+	lang    *langs.Language
+	markers []string
+}
+
+func candidates(dir string, set *langs.Set) []candidate {
+	var found []candidate
+	for _, l := range set.All() {
+		var markers []string
+		for _, pattern := range l.Detection.Files {
+			matches, err := matchMarker(dir, pattern)
+			if err != nil || !matches {
+				continue
+			}
+			markers = append(markers, pattern)
+		}
+		if len(markers) > 0 {
+			found = append(found, candidate{lang: l, markers: markers})
+		}
+	}
+	return found
+}
+
 type Sub struct {
 	Dir    string
 	Result Result
@@ -125,13 +130,24 @@ var skipNested = map[string]bool{
 }
 
 // Nested returns one result per language other than root's, nearest
-// directory first. Links are not followed.
+// directory first: every language a directory matches, not only the one
+// Detect would pick, since a tie there hides the loser's registries. Links
+// are not followed.
 func Nested(dir string, set *langs.Set, root Result) []Sub {
 	seen := map[string]bool{}
 	if root.Found() {
 		seen[root.Language.Name] = true
 	}
 	var out []Sub
+	add := func(rel string) {
+		for _, c := range candidates(filepath.Join(dir, rel), set) {
+			if !seen[c.lang.Name] {
+				seen[c.lang.Name] = true
+				out = append(out, Sub{Dir: rel, Result: Result{Language: c.lang, Markers: c.markers}})
+			}
+		}
+	}
+	add(".")
 	budget := nestedBudget
 	level := []string{""}
 	for depth := 1; depth <= nestedDepth; depth++ {
@@ -152,11 +168,7 @@ func Nested(dir string, set *langs.Set, root Result) []Sub {
 				budget--
 				sub := filepath.Join(rel, name)
 				next = append(next, sub)
-				r := Detect(filepath.Join(dir, sub), set)
-				if r.Found() && !seen[r.Language.Name] {
-					seen[r.Language.Name] = true
-					out = append(out, Sub{Dir: sub, Result: r})
-				}
+				add(sub)
 			}
 		}
 		level = next

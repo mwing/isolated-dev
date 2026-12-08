@@ -358,3 +358,26 @@ func TestNestedDoesNotFollowLinks(t *testing.T) {
 		t.Fatalf("nested = %+v", got)
 	}
 }
+
+func TestNestedFindsBothLanguagesOfATiedDirectory(t *testing.T) {
+	set := plugins(t, map[string]string{"node": nodePlugin, "rust": rustPlugin})
+	dir := project(t, map[string]string{
+		"package.json":     "{}",
+		"app/package.json": "{}",
+		"app/Cargo.toml":   "[package]\n",
+	})
+	got := Nested(dir, set, Detect(dir, set))
+	if len(got) != 1 || got[0].Result.Language.Name != "rust" || got[0].Dir != "app" {
+		t.Fatalf("nested = %+v", got)
+	}
+}
+
+func TestNestedKeepsTheRootsRunnerUp(t *testing.T) {
+	set := plugins(t, map[string]string{"node": nodePlugin, "rust": rustPlugin})
+	dir := project(t, map[string]string{"package.json": "{}", "Cargo.toml": "[package]\n"})
+	root := Detect(dir, set)
+	got := Nested(dir, set, root)
+	if len(got) != 1 || got[0].Result.Language.Name == root.Language.Name || got[0].Dir != "." {
+		t.Fatalf("root = %s, nested = %+v", root.Language.Name, got)
+	}
+}
