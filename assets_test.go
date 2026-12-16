@@ -111,3 +111,20 @@ func TestForceLeavesADirectoryNamedLikeATemplateAlone(t *testing.T) {
 		t.Fatalf("a directory --force cannot remove is reported as drift: %+v", dr)
 	}
 }
+
+func TestALinkToADirectoryIsNeitherShadowNorRemoved(t *testing.T) {
+	dir := installed(t)
+	link := filepath.Join(dir, "golang", "go.mod")
+	if err := os.Symlink(t.TempDir(), link); err != nil {
+		t.Fatal(err)
+	}
+	if d, ok := driftOf(t, dir, "golang"); ok {
+		t.Fatalf("a link to a directory is reported as a shadow: %+v", d)
+	}
+	if _, err := WriteLanguages(dir, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(link); err != nil {
+		t.Fatalf("--force removed a link that hides nothing: %v", err)
+	}
+}

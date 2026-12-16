@@ -116,7 +116,7 @@ func LanguageDrift(dir string) []PluginDrift {
 			d.Differ = append(d.Differ, rel)
 		}
 		if literal, ok := strings.CutSuffix(rel, ".tmpl"); ok {
-			if info, err := os.Lstat(filepath.Join(dir, name, filepath.FromSlash(literal))); err == nil && !info.IsDir() {
+			if info, err := os.Stat(filepath.Join(dir, name, filepath.FromSlash(literal))); err == nil && !info.IsDir() {
 				d.Shadow = append(d.Shadow, literal)
 			}
 		}
@@ -161,7 +161,7 @@ func WriteLanguages(dir string, force bool) ([]string, error) {
 		}
 		written = append(written, rel)
 		if literal, ok := strings.CutSuffix(target, ".tmpl"); ok && force {
-			if info, err := os.Lstat(literal); err == nil && !info.IsDir() {
+			if info, err := os.Stat(literal); err == nil && !info.IsDir() {
 				if err := os.Remove(literal); err != nil {
 					return err
 				}

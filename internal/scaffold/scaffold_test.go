@@ -229,3 +229,40 @@ files:
 		t.Fatalf("body = %q", plan.Files[0].Body)
 	}
 }
+
+func TestADirectoryNamedLikeTheFileFallsBackToTheTmpl(t *testing.T) {
+	l := plugin(t, `name: demo
+versions: ["1.25"]
+detection:
+  files: [go.mod]
+files:
+  scaffolding: [go.mod]
+`, map[string]string{"go.mod.tmpl": "module {{PROJECT_NAME}}\n"})
+	if err := os.MkdirAll(filepath.Join(l.Dir, "go.mod"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	plan, err := Build(l, t.TempDir(), Vars{ProjectName: "demo", Version: "1.25"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(plan.Files) != 1 || plan.Files[0].Body != "module demo\n" {
+		t.Fatalf("plan = %+v", plan.Files)
+	}
+}
+
+func TestALiteralFileWinsOverItsTmpl(t *testing.T) {
+	l := plugin(t, `name: demo
+versions: ["1.25"]
+detection:
+  files: [go.mod]
+files:
+  scaffolding: [go.mod]
+`, map[string]string{"go.mod": "literal\n", "go.mod.tmpl": "template\n"})
+	plan, err := Build(l, t.TempDir(), Vars{ProjectName: "demo", Version: "1.25"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(plan.Files) != 1 || plan.Files[0].Body != "literal\n" {
+		t.Fatalf("plan = %+v", plan.Files)
+	}
+}

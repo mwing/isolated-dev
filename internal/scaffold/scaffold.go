@@ -58,6 +58,11 @@ func readScaffold(dir, name string) (string, []byte, error) {
 	if err == nil {
 		return src, raw, nil
 	}
+	// A directory of that name is no file to scaffold, and the drift report
+	// does not count it as hiding the template, so it must not here either.
+	if info, serr := os.Stat(src); serr == nil && info.IsDir() {
+		err = &os.PathError{Op: "open", Path: src, Err: os.ErrNotExist}
+	}
 	if !os.IsNotExist(err) {
 		return src, nil, err
 	}
