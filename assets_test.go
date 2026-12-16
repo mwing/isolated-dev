@@ -107,4 +107,7 @@ func TestForceLeavesADirectoryNamedLikeATemplateAlone(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(d, "keep")); err != nil {
 		t.Fatal("--force removed a directory")
 	}
+	if dr, ok := driftOf(t, dir, "golang"); ok {
+		t.Fatalf("a directory --force cannot remove is reported as drift: %+v", dr)
+	}
 }

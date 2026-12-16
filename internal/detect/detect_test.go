@@ -381,3 +381,16 @@ func TestNestedKeepsTheRootsRunnerUp(t *testing.T) {
 		t.Fatalf("root = %s, nested = %+v", root.Language.Name, got)
 	}
 }
+
+func TestNestedIgnoresGlobOnlyMatches(t *testing.T) {
+	shell := "name: ubuntu\nversions: [\"24.04\"]\ndetection:\n  files: [\"*.sh\", Makefile]\n"
+	set := plugins(t, map[string]string{"node": nodePlugin, "ubuntu": shell})
+	dir := project(t, map[string]string{"package.json": "{}", "scripts/release.sh": "#!/bin/sh\n"})
+	if got := Nested(dir, set, Detect(dir, set)); len(got) != 0 {
+		t.Fatalf("a stray script widened egress: %+v", got)
+	}
+	dir = project(t, map[string]string{"package.json": "{}", "tools/Makefile": "all:\n"})
+	if got := Nested(dir, set, Detect(dir, set)); len(got) != 1 {
+		t.Fatalf("a literal marker was dropped: %+v", got)
+	}
+}

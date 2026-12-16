@@ -7,6 +7,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/mwing/isolated-dev/internal/clone"
 	"github.com/mwing/isolated-dev/internal/config"
 	"github.com/mwing/isolated-dev/internal/container"
 	"github.com/mwing/isolated-dev/internal/netpolicy"
@@ -109,7 +110,7 @@ func reportAllowed(env *Env, p *project.Project, store *trust.Store) {
 		fmt.Fprintf(env.Stdout, "  registries: %s\n", strings.Join(registries, " "))
 	}
 	for _, n := range p.Nested {
-		fmt.Fprintf(env.Stdout, "    incl. %s, found in %s\n", n.Result.Language.Name, n.Dir)
+		fmt.Fprintf(env.Stdout, "    incl. %s, found in %s\n", n.Result.Language.Name, clone.SanitizeLines(n.Dir))
 	}
 	if len(granted) > 0 {
 		fmt.Fprintf(env.Stdout, "  granted:    %s\n", strings.Join(granted, " "))

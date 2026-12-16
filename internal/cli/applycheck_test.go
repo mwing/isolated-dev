@@ -178,8 +178,6 @@ func TestAWorktreeRenameIsCountedOnce(t *testing.T) {
 	}
 }
 
-// Moving aside a file whose executable bit the branch would not restore loses
-// that bit, so it is not identical.
 func TestALostExecutableBitIsNotIdentical(t *testing.T) {
 	h, project := applyHarness(t)
 	script := filepath.Join(project, "run.sh")
@@ -202,16 +200,15 @@ func TestALostExecutableBitIsNotIdentical(t *testing.T) {
 	}
 }
 
-// A clone whose status cannot be read holds unknown work, and the guard has
-// to fail closed rather than read the silence as clean.
 func TestAnUnreadableCloneIsNotRemovedWithoutForce(t *testing.T) {
 	h, project := applyHarness(t)
 	clonePath := cloneAt(t, h, project)
 	if err := os.WriteFile(filepath.Join(clonePath, ".git", "index"), []byte("not an index"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := h.run(t, "clone", "rm"); err == nil {
-		t.Error("a clone whose working tree could not be read was removed without --force")
+	err := h.run(t, "clone", "rm")
+	if err == nil || !strings.Contains(err.Error()+h.stderr.String()+h.stdout.String(), "could not be read") {
+		t.Errorf("a clone whose working tree could not be read was not refused as unreadable: %v", err)
 	}
 }
 
@@ -230,5 +227,46 @@ func TestASymlinkTheBranchAddsIsNotIdentical(t *testing.T) {
 	}
 	if out := h.stdout.String(); !strings.Contains(out, "differs    link") {
 		t.Errorf("a symlink the branch adds was called identical to a regular file:\n%s", out)
+	}
+}
+
+func TestAFastForwardDoesNotOverwriteAnIgnoredFile(t *testing.T) {
+	h, project := applyHarness(t)
+	commitOnly(t, project, ".gitignore", ".env\n", "ignore .env")
+	secret := filepath.Join(project, ".env")
+	writeFile(t, secret, "SECRET\n")
+	clonePath := cloneAt(t, h, project)
+	writeFile(t, filepath.Join(clonePath, ".env"), "agent\n")
+	run := runner.New(false)
+	for _, args := range [][]string{{"add", "-f", ".env"}, {"commit", "-qm", "force in .env"}} {
+		if _, err := run.Run(context.Background(), runner.Command{Path: "git", Args: args, Dir: clonePath}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if err := applyClone(context.Background(), h.env, "clone-work"); err != nil {
+		t.Fatalf("apply: %v", err)
+	}
+	if b, _ := os.ReadFile(secret); string(b) != "SECRET\n" {
+		t.Fatalf("the ignored .env was overwritten with %q", b)
+	}
+	if out := h.stdout.String(); !strings.Contains(out, "differs    .env") {
+		t.Errorf("the ignored collision was not named:\n%s", out)
+	}
+}
+
+func TestTheAsideCommandKeepsDirectoriesApart(t *testing.T) {
+	h, project := applyHarness(t)
+	writeFile(t, filepath.Join(project, "a", "x"), "same\n")
+	writeFile(t, filepath.Join(project, "b", "x"), "same\n")
+	clonePath := cloneAt(t, h, project)
+	commitIn(t, clonePath, "work.txt", "work\n", "commits both copies")
+
+	if err := applyClone(context.Background(), h.env, "clone-work"); err != nil {
+		t.Fatalf("apply: %v", err)
+	}
+	out := h.stdout.String()
+	if !strings.Contains(out, "/a' && mv -- 'a/x'") || !strings.Contains(out, "/b' && mv -- 'b/x'") {
+		t.Errorf("both x files would land in one directory:\n%s", out)
 	}
 }

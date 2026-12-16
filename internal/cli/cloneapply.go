@@ -241,11 +241,11 @@ func applyClone(ctx context.Context, env *Env, branch string) error {
 		return nil
 	}
 
-	// A fast-forward is the only move made without asking. It cannot lose
-	// anything and cannot produce a conflict; everything else is a
-	// judgement about code this command has not read.
+	// A fast-forward is the only move made without asking: it cannot produce
+	// a conflict. Without --no-overwrite-ignore it silently replaces ignored
+	// files the agent force-added.
 	if fastForward {
-		if out, err := projectGit(ctx, env, project, "merge", "--ff-only", branch); err != nil {
+		if out, err := projectGit(ctx, env, project, "merge", "--ff-only", "--no-overwrite-ignore", branch); err != nil {
 			fmt.Fprintf(env.Stdout, "Your branch is unchanged. A fast-forward onto %s was possible "+
 				"but git refused it:\n%s\n", branch, clone.SanitizeLines(strings.TrimSpace(out+" "+err.Error())))
 			return nil
@@ -292,8 +292,6 @@ func applyClone(ctx context.Context, env *Env, branch string) error {
 
 const defaultApplyBranch = "clone-work"
 
-// A handful of commits is ordinary; a hundred is a different codebase in the
-// parts that moved.
 var staleBehind = 100
 
 func reportCollisions(env *Env, branch string, identical, differ []string) {
@@ -310,13 +308,23 @@ func reportCollisions(env *Env, branch string, identical, differ []string) {
 		// the system temp is one another account can plant a link at, and
 		// one the next run overwrites.
 		aside := filepath.Join(env.Paths.Home, "clone-aside", time.Now().Format("20060102-150405"))
-		quoted := make([]string, 0, len(identical))
+		// One destination per directory: a flat one makes a/x and b/x collide.
+		byDir := map[string][]string{}
+		var dirs []string
 		for _, p := range identical {
-			quoted = append(quoted, shellQuote(p))
+			d := filepath.Dir(p)
+			if _, ok := byDir[d]; !ok {
+				dirs = append(dirs, d)
+			}
+			byDir[d] = append(byDir[d], shellQuote(p))
+		}
+		var steps []string
+		for _, d := range dirs {
+			dest := shellQuote(filepath.Join(aside, d))
+			steps = append(steps, fmt.Sprintf("mkdir -p %s && mv -- %s %s/", dest, strings.Join(byDir[d], " "), dest))
 		}
 		fmt.Fprintf(env.Stdout, "The identical ones lose nothing when moved aside; the clone's "+
-			"commits bring them back:\n  mkdir -p %s && mv -- %s %s/\n",
-			shellQuote(aside), clone.SanitizeLines(strings.Join(quoted, " ")), shellQuote(aside))
+			"commits bring them back:\n  %s\n", clone.SanitizeLines(strings.Join(steps, " && ")))
 	}
 	if len(differ) > 0 {
 		fmt.Fprintf(env.Stdout, "Compare one that differs before moving it:\n  git cat-file blob %s | diff -- %s -\n",

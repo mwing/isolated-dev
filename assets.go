@@ -57,22 +57,6 @@ func SourceHash() string {
 	return hex.EncodeToString(sum.Sum(nil))[:16]
 }
 
-// LanguagesHash identifies the plugin set this binary carries, so a stale
-// installation can be reported rather than assumed current.
-func LanguagesHash() string {
-	sum := sha256.New()
-	for _, p := range sortedPaths(Languages) {
-		b, err := Languages.ReadFile(p)
-		if err != nil {
-			continue
-		}
-		sum.Write([]byte(p))
-		sum.Write([]byte{0})
-		sum.Write(b)
-	}
-	return hex.EncodeToString(sum.Sum(nil))[:16]
-}
-
 func sortedPaths(fsys embed.FS) []string {
 	var out []string
 	_ = fs.WalkDir(fsys, ".", func(p string, d fs.DirEntry, err error) error {
@@ -91,8 +75,8 @@ func WriteProxySource(dir string) error {
 	return writeAll(ProxySource, ".", dir)
 }
 
-// PluginDrift: content alone cannot say which side is newer, so a file that
-// differs is an older release's or the user's edit.
+// PluginDrift cannot say which side is newer: a file that differs is an
+// older release's or the user's edit.
 type PluginDrift struct {
 	Name    string
 	Missing bool
@@ -132,7 +116,7 @@ func LanguageDrift(dir string) []PluginDrift {
 			d.Differ = append(d.Differ, rel)
 		}
 		if literal, ok := strings.CutSuffix(rel, ".tmpl"); ok {
-			if _, err := os.Lstat(filepath.Join(dir, name, filepath.FromSlash(literal))); err == nil {
+			if info, err := os.Lstat(filepath.Join(dir, name, filepath.FromSlash(literal))); err == nil && !info.IsDir() {
 				d.Shadow = append(d.Shadow, literal)
 			}
 		}

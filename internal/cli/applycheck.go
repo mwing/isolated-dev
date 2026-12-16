@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"io"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -23,18 +24,23 @@ func untrackedCollisions(ctx context.Context, env *Env, project, branch string) 
 	if err != nil {
 		return nil, nil
 	}
-	untracked, err := projectGit(ctx, env, project, "ls-files", "--others", "--exclude-standard", "-z")
+	// Ignored files count too: git treats them as expendable and a
+	// fast-forward would replace the user's .env with one the agent forced in.
+	tracked, err := projectGit(ctx, env, project, "ls-files", "-z")
 	if err != nil {
 		return nil, nil
 	}
-	loose := map[string]bool{}
-	for _, p := range strings.Split(untracked, "\x00") {
+	inIndex := map[string]bool{}
+	for _, p := range strings.Split(tracked, "\x00") {
 		if p != "" {
-			loose[p] = true
+			inIndex[p] = true
 		}
 	}
 	for _, p := range strings.Split(added, "\x00") {
-		if p == "" || !loose[p] {
+		if p == "" || inIndex[p] {
+			continue
+		}
+		if _, err := os.Lstat(filepath.Join(project, p)); err != nil {
 			continue
 		}
 		if sameAsBlob(ctx, env, project, branch, p) {
@@ -84,7 +90,6 @@ func sameAsBlob(ctx context.Context, env *Env, project, branch, path string) boo
 	return err == nil && blob == string(local)
 }
 
-// behind counts the project's commits since the merge-base.
 func clonedBase(ctx context.Context, env *Env, project, branch string) (short, date string, behind int, ok bool) {
 	base, err := projectGit(ctx, env, project, "merge-base", "HEAD", branch)
 	if err != nil {

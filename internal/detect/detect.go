@@ -121,7 +121,6 @@ type Sub struct {
 // nestedDepth reaches app/src-tauri in a Tauri app.
 const nestedDepth = 2
 
-// nestedBudget bounds the walk in a large monorepo.
 const nestedBudget = 400
 
 var skipNested = map[string]bool{
@@ -141,7 +140,7 @@ func Nested(dir string, set *langs.Set, root Result) []Sub {
 	var out []Sub
 	add := func(rel string) {
 		for _, c := range candidates(filepath.Join(dir, rel), set) {
-			if !seen[c.lang.Name] {
+			if !seen[c.lang.Name] && named(c.markers) {
 				seen[c.lang.Name] = true
 				out = append(out, Sub{Dir: rel, Result: Result{Language: c.lang, Markers: c.markers}})
 			}
@@ -174,6 +173,18 @@ func Nested(dir string, set *langs.Set, root Result) []Sub {
 		level = next
 	}
 	return out
+}
+
+// named reports whether any marker is a literal file name. A glob such as
+// "*.sh" matches stray files anywhere and would widen egress to registries
+// nothing builds from.
+func named(markers []string) bool {
+	for _, m := range markers {
+		if !strings.ContainsAny(m, "*?[") {
+			return true
+		}
+	}
+	return false
 }
 
 // matchMarker reports whether a marker pattern matches something in dir.
